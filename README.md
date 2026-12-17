@@ -13,10 +13,11 @@ NeDO is the work of Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin, and A
 
 ## What Changed for Linux & Blender 5.2 / 5.3
 
-- **Official Blender 5.2–5.3 Extension Format**: Packaged with `blender_manifest.toml` (`blender_version_min = "5.2.0"`, SPDX license, explicit `[permissions].files`) and pre-built `nedo_cloth_bridge-0.3.0.zip`.
-- **Native Linux Installer (`install_nedo.sh`)**: Replaces Windows `Install_NeDO.bat` and `triton-windows` with Linux `uv` + Python 3.13 + PyTorch 2.14.1 (includes Linux `triton`) and automatic NVIDIA CUDA driver detection (`cu130` for CUDA 13.0+, `cu126` for CUDA 12.x).
+- **One-Click Automatic Setup Inside Blender**: Install the extension zip and click **One-Click Automatic Setup** directly in `View3D → Sidebar (N) → NeDO` — no terminal required. Runs non-blocking in the background with live progress (`Esc` cancels cleanly), auto-detects NVIDIA CUDA (`cu130` vs `cu126`), installs `uv` (or falls back to `python3 -m venv`), downloads NeDO + pretrained weights (`git` or direct GitHub archive fallback), installs Linux PyTorch 2.14.1 (bundled Linux Triton) + Warp + dependencies, verifies your GPU, and fills all Setup paths automatically.
+- **Official Blender 5.2–5.3 Extension Format**: Packaged with `blender_manifest.toml` (`blender_version_min = "5.2.0"`, SPDX license, explicit `[permissions]` for `files` and `network`) and pre-built `nedo_cloth_bridge-0.4.0.zip`.
+- **Optional CLI Linux Installer (`install_nedo.sh`)**: Replaces Windows `Install_NeDO.bat` and `triton-windows` for headless or scripted server setups.
 - **Linux Subprocess Isolation & Process-Group Cleanup**: Sanitizes Blender-injected `PYTHONHOME`, `PYTHONPATH`, `VIRTUAL_ENV`, and Blender's bundled `LD_LIBRARY_PATH` entries so PyTorch/CUDA/Triton/Warp never conflict with Blender's libraries, and terminates the entire POSIX process group cleanly on `Esc` cancel (no orphan GPU workers holding VRAM).
-- **Cross-Platform `.blend` Safety**: Detects Windows paths stored in `.blend` files (e.g. `C:\Users\...\Scripts\python.exe`) and offers one-click **Auto-Detect Linux Paths** (`$NEDO_HOME`, `~/nedo`, `~/.local/share/nedo`, `/opt/nedo`) plus an in-Blender **Check GPU** diagnostic and **Load Last Log** viewer.
+- **Cross-Platform `.blend` Safety**: Detects Windows paths stored in `.blend` files (e.g. `C:\Users\...\Scripts\python.exe`) and offers one-click **Auto-Detect Linux Paths** (`$NEDO_HOME`, `~/nedo`, `~/.local/share/nedo`, `/opt/nedo`) plus an in-Blender **Check GPU** diagnostic and **Load Last Log / Setup Log** viewer.
 - **Pin Attachment & Export Fixes**: Fixes pinned vertex ID misalignment when a vertex fails BVH lookup, guards against degenerate zero-area body triangles, restores timeline frames in `finally`, and uses fast Blender 5.x `foreach_set("use_smooth", ...)` shading.
 
 ## Requirements
@@ -25,18 +26,43 @@ NeDO is the work of Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin, and A
 - **Blender 5.2 or 5.3**
 - **NVIDIA GPU** with a current Linux driver supporting CUDA 12.6+ or CUDA 13.0+ (demo scene uses ~0.6 GB VRAM)
 - **~4 GB** of free disk space
-- **`git`** and **`uv`** (`curl -LsSf https://astral.sh/uv/install.sh | sh`)
 
-## Quick Install (Linux)
+## Quick Install (One-Click Inside Blender)
 
-### 1. Install NeDO + Linux PyTorch CUDA Environment
+### 1. Install the Extension in Blender 5.2 / 5.3
+
+**Via Blender UI:**
+1. Open **Blender 5.2** or **Blender 5.3**.
+2. Go to **Edit → Preferences → Get Extensions**.
+3. Click the top-right dropdown (`⌄`) → **Install from Disk...**.
+4. Select `nedo_cloth_bridge-0.4.0.zip`.
+5. Ensure **NeDO Cloth Bridge** is enabled.
+
+**Via CLI:**
+```bash
+blender --command extension install-file -r user_default --enable nedo_cloth_bridge-0.4.0.zip
+```
+
+### 2. Click "One-Click Automatic Setup" in the 3D Viewport
+
+1. Press **N** in the 3D Viewport and open the **NeDO** tab.
+2. Click **One-Click Automatic Setup** (visible right at the top of the panel whenever NeDO isn't installed yet, and always available under **Setup (Linux)**).
+3. Wait for live progress to reach 100% (`Esc` cancels cleanly). All Linux paths (`~/nedo`, `.venv/bin/python`, `checkpoints/2026-12-05.pt`) fill in automatically once GPU verification succeeds.
+
+### 3. Try the Demo
+
+1. Open `demo/nedo_demo.blend` in Blender 5.2 or 5.3.
+2. Press **N → NeDO → Simulate with NeDO**.
+3. Press **Space** to play the simulated skirt.
+
+## Optional: Terminal / Headless Linux Installer
+
+Prefer installing from a terminal or headless server? Run:
 
 ```bash
 chmod +x install_nedo.sh
 ./install_nedo.sh
 ```
-
-By default, NeDO is installed to `~/nedo` (pinned to tested commit `50b39c715a5ccbe2599a58eaea6a425e58de780c`), including the `checkpoints/2026-12-05.pt` weights.
 
 Optional flags:
 
@@ -51,28 +77,6 @@ Optional flags:
 ./install_nedo.sh --install-blender /path/to/blender
 ```
 
-### 2. Install the Extension in Blender 5.2 / 5.3
-
-**Via Blender UI:**
-1. Open **Blender 5.2** or **Blender 5.3**.
-2. Go to **Edit → Preferences → Get Extensions**.
-3. Click the top-right dropdown (`⌄`) → **Install from Disk...**.
-4. Select `nedo_cloth_bridge-0.3.0.zip`.
-5. Ensure **NeDO Cloth Bridge** is enabled.
-
-**Via CLI:**
-```bash
-blender --command extension install-file -r user_default --enable nedo_cloth_bridge-0.3.0.zip
-```
-
-### 3. Verify & Run the Demo
-
-1. Open `demo/nedo_demo.blend` in Blender 5.2 or 5.3.
-2. Press **N** in the 3D Viewport and open the **NeDO** tab.
-3. Expand **Setup (Linux)** and click **Auto-Detect** (if needed) → **Check GPU** to confirm your NVIDIA GPU and PyTorch environment.
-4. Click **Simulate with NeDO**. Press **Esc** at any time to cancel cleanly.
-5. Press **Space** to play the simulated skirt.
-
 ## Rebuilding the Extension Zip
 
 After modifying files under `nedo_cloth_bridge/`:
@@ -81,7 +85,7 @@ After modifying files under `nedo_cloth_bridge/`:
 python3 scripts/build_extension.py
 ```
 
-This validates `blender_manifest.toml` and Python syntax, then outputs `nedo_cloth_bridge-0.3.0.zip` (and `dist/nedo_cloth_bridge-0.3.0.zip`).
+This validates `blender_manifest.toml` and Python syntax, then outputs `nedo_cloth_bridge-0.4.0.zip` (and syncs `dist/` and `public/`).
 
 ## Running Tests
 

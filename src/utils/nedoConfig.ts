@@ -26,7 +26,7 @@ export interface FabricPreset {
 }
 
 export const NEDO_DT = 1.0 / 300.0;
-export const EXTENSION_VERSION = '0.3.0';
+export const EXTENSION_VERSION = '0.4.0';
 export const EXTENSION_ZIP_NAME = `nedo_cloth_bridge-${EXTENSION_VERSION}.zip`;
 export const PINNED_COMMIT = '50b39c715a5ccbe2599a58eaea6a425e58de780c';
 
@@ -242,18 +242,18 @@ export const EXTENSION_FILES: ExtensionFileEntry[] = [
     id: 'manifest',
     path: 'nedo_cloth_bridge/blender_manifest.toml',
     role: 'Blender 5.2–5.3 Extension Manifest',
-    summary: 'Declares Blender 5.2.0+ compatibility, SPDX GPL-3.0-or-later license, and local filesystem permissions.',
+    summary: 'Declares Blender 5.2.0+ compatibility, SPDX GPL-3.0-or-later license, and filesystem + network permissions for One-Click Setup.',
     highlights: [
-      'schema_version = "1.0.0" and type = "add-on"',
+      'schema_version = "1.0.0", version = "0.4.0", and type = "add-on"',
       'blender_version_min = "5.2.0" (supports 5.2, 5.3, and newer 5.x releases)',
-      'Explicit [permissions].files declaration required by Blender 5.x Extensions',
+      'Explicit [permissions].files and [permissions].network declarations for Blender 5.x',
     ],
     snippet: `schema_version = "1.0.0"
 
 id = "nedo_cloth_bridge"
-version = "0.3.0"
+version = "0.4.0"
 name = "NeDO Cloth Bridge"
-tagline = "Simulate garments on animated bodies with NeDO (Linux, Blender 5.2–5.3)"
+tagline = "One-click Linux NeDO cloth simulation on animated bodies (Blender 5.2–5.3)"
 maintainer = "PixelArtistry & Linux Port Contributors"
 type = "add-on"
 
@@ -262,13 +262,32 @@ blender_version_min = "5.2.0"
 license = ["SPDX:GPL-3.0-or-later"]
 
 [permissions]
-files = "Exports scene caches, reads/writes PC2 simulation caches, and executes the local NeDO Python solver"`,
+files = "Exports scene caches, reads/writes PC2 simulation caches, and manages the local NeDO environment"
+network = "Downloads NeDO, pretrained weights, uv, and Linux PyTorch CUDA wheels during One-Click Setup"`,
+  },
+  {
+    id: 'setup_worker',
+    path: 'nedo_cloth_bridge/setup_worker.py',
+    role: 'Bundled One-Click Setup Worker',
+    summary: 'Self-contained stdlib Python installer launched in the background directly from Blender with live JSON progress and zero terminal steps.',
+    highlights: [
+      'Auto-detects NVIDIA CUDA driver via nvidia-smi (cu130 vs cu126) and installs uv (with venv/pip fallback)',
+      'Downloads pinned NeDO + checkpoints/2026-12-05.pt via git or direct GitHub tarball fallback',
+      'Verifies PyTorch CUDA, Triton, Warp, and NeDO, then auto-populates Blender Setup paths',
+    ],
+    snippet: `def run_setup(*, target_dir, cuda_track="auto", status_file=None):
+    resolved_cuda, _ = _detect_cuda_track(cuda_track)
+    uv_bin = _find_or_install_uv()
+    _download_nedo_source(target, commit)
+    weights = _ensure_weights(target, commit)
+    py_exe = _setup_venv_and_install(target, resolved_cuda, uv_bin)
+    gpu_info = _verify_gpu(target, py_exe, weights)`,
   },
   {
     id: 'installer',
     path: 'install_nedo.sh',
-    role: 'Linux CUDA Installer',
-    summary: 'Replaces Windows Install_NeDO.bat and triton-windows with automatic Linux CUDA detection and uv venv provisioning.',
+    role: 'Optional Terminal Linux Installer',
+    summary: 'Optional bash installer for headless servers or scripted setups, replacing Windows Install_NeDO.bat and triton-windows.',
     highlights: [
       'Auto-detects NVIDIA driver CUDA version via nvidia-smi (cu130 vs cu126)',
       'Installs PyTorch 2.14.1 (bundled Linux Triton), NumPy 2.5.5, SciPy 1.18.1, Warp 1.20.0, Trimesh 5.2.4',
@@ -285,25 +304,23 @@ uv pip install --python "$PY" \\
     id: 'core',
     path: 'nedo_cloth_bridge/core.py',
     role: 'Pure Core & Linux Env Isolation',
-    summary: 'Blender-independent math, PC2 point-cache writer, Linux path discovery, and LD_LIBRARY_PATH sanitization.',
+    summary: 'Blender-independent math, PC2 point-cache writer, readiness checks, Linux path discovery, and LD_LIBRARY_PATH sanitization.',
     highlights: [
       'Strips Blender PYTHONHOME, PYTHONPATH, VIRTUAL_ENV, and bundled lib/ from LD_LIBRARY_PATH',
+      'Prepends ~/.local/bin and ~/.cargo/bin to PATH for desktop-launched Blender sessions',
       'Fixes degenerate-triangle division-by-zero in pin barycentric frame calculation',
-      'Discovers NeDO across $NEDO_HOME, ~/nedo, ~/.local/share/nedo, and /opt/nedo',
     ],
-    snippet: `def build_subprocess_env(base_env, python_exe, blender_root=None):
+    snippet: `def build_linux_setup_env(base_env, home=None, blender_root=None):
     env = dict(base_env)
     for key in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV", "CONDA_PREFIX"):
         env.pop(key, None)
-    env["PYTHONIOENCODING"] = "utf-8"
-    env["PYTHONUNBUFFERED"] = "1"
-    # Filter Blender's bundled shared libs out of LD_LIBRARY_PATH on Linux`,
+    # Prepend ~/.local/bin so desktop Blender finds uv and strip Blender's LD_LIBRARY_PATH`,
   },
   {
     id: 'pipeline',
     path: 'nedo_cloth_bridge/pipeline.py',
     role: 'Export, Subprocess & PC2 Import',
-    summary: 'Samples evaluated meshes, launches NeDO in a POSIX process group, and imports results with GPU-friendly modifier order.',
+    summary: 'Samples evaluated meshes, launches NeDO or setup_worker in a POSIX process group, and imports results with GPU-friendly modifier order.',
     highlights: [
       'Uses start_new_session=True and os.killpg(SIGTERM/SIGKILL) so cancelling never leaves orphan GPU workers',
       'Restores scene.frame_set inside try/finally and fixes pin vertex ID alignment on skipped BVH hits',
@@ -323,16 +340,18 @@ uv pip install --python "$PY" \\
     id: 'operators',
     path: 'nedo_cloth_bridge/operators.py',
     role: 'Blender 5.2–5.3 Operators',
-    summary: 'Modal non-blocking simulation, vertex pinning/unpinning, Linux path auto-detect, GPU check, and log loader.',
+    summary: 'Modal non-blocking One-Click Automatic Setup and simulation, vertex pinning/unpinning, path auto-detect, GPU check, and log loaders.',
     highlights: [
-      'nedo.simulate: progress bar, live elapsed timer, Esc cancel, and automatic nedo.log error excerpt',
-      'nedo.detect_paths & nedo.check_environment: verify Linux venv, PyTorch CUDA, and GPU VRAM in Blender',
-      'nedo.open_log: loads nedo.log straight into Blender Text Editor (Wayland/X11 safe)',
+      'nedo.one_click_setup: live background install progress, Esc cancel, and automatic Setup path population',
+      'nedo.simulate: progress bar, elapsed timer, Esc cancel, and automatic nedo.log error excerpt',
+      'nedo.open_setup_log & nedo.open_log: load logs directly into Blender Text Editor (Wayland/X11 safe)',
     ],
     snippet: `CLASSES = (
     NEDO_OT_simulate,
     NEDO_OT_add_pin_group,
     NEDO_OT_remove_pin_group,
+    NEDO_OT_one_click_setup,
+    NEDO_OT_open_setup_log,
     NEDO_OT_detect_paths,
     NEDO_OT_check_environment,
     NEDO_OT_open_log,
@@ -343,15 +362,15 @@ uv pip install --python "$PY" \\
     id: 'ui',
     path: 'nedo_cloth_bridge/ui.py',
     role: '3D Viewport N-Panel UI',
-    summary: 'Sidebar panels under View3D > N > NeDO with collapsible Linux Setup and Windows-path migration alert.',
+    summary: 'Sidebar panels under View3D > N > NeDO with a prominent first-run One-Click Automatic Setup button and collapsible Linux Setup.',
     highlights: [
+      'Surfaces One-Click Automatic Setup at the top of the NeDO panel whenever the environment is not installed yet',
       'Warns immediately if a .blend saved on Windows contains C:\\ or Scripts\\python.exe paths',
-      'Provides one-click Auto-Detect, Check GPU, Show Source Garments, and Load Last Log controls',
       'Preserves upstream Scene.nedo property names so demo/nedo_demo.blend opens preconfigured',
     ],
-    snippet: `class NEDO_PT_setup_panel(bpy.types.Panel):
-    bl_label = "Setup (Linux)"
-    bl_parent_id = "NEDO_PT_panel"
-    bl_options = {"DEFAULT_CLOSED"}`,
+    snippet: `if not ready or s.setup_running:
+    setup_box = layout.box()
+    setup_box.prop(s, "cuda_track")
+    setup_box.operator("nedo.one_click_setup", icon="IMPORT")`,
   },
 ];

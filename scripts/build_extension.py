@@ -37,8 +37,11 @@ def validate_manifest(manifest_path: Path) -> dict:
         raise ValueError(f"blender_manifest.toml missing required keys: {', '.join(missing)}")
     if data["type"] != "add-on":
         raise ValueError(f"Expected extension type 'add-on', got {data['type']!r}")
-    if "files" not in data.get("permissions", {}):
+    perms = data.get("permissions", {})
+    if "files" not in perms:
         raise ValueError("blender_manifest.toml must declare [permissions].files")
+    if "network" not in perms:
+        raise ValueError("blender_manifest.toml must declare [permissions].network for One-Click Setup")
     return data
 
 
@@ -55,7 +58,12 @@ def _is_excluded(rel_posix: str, patterns: list[str]) -> bool:
     return False
 
 
-def build_zip(pkg_dir: Path = PKG_DIR, out_root: Path = ROOT, dist_dir: Path = DIST_DIR) -> Path:
+def build_zip(
+    pkg_dir: Path = PKG_DIR,
+    out_root: Path = ROOT,
+    dist_dir: Path = DIST_DIR,
+    public_dir: Path | None = None,
+) -> Path:
     manifest = validate_manifest(pkg_dir / "blender_manifest.toml")
     exclude_patterns = list(manifest.get("build", {}).get("paths_exclude_pattern", []))
 
@@ -74,6 +82,10 @@ def build_zip(pkg_dir: Path = PKG_DIR, out_root: Path = ROOT, dist_dir: Path = D
         raise RuntimeError("Extension package is missing __init__.py")
 
     zip_name = f"{manifest['id']}-{manifest['version']}.zip"
+    for stale in out_root.glob(f"{manifest['id']}-*.zip"):
+        if stale.name != zip_name:
+            stale.unlink()
+
     zip_path = out_root / zip_name
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         for src, arcname in files_to_pack:
@@ -84,6 +96,14 @@ def build_zip(pkg_dir: Path = PKG_DIR, out_root: Path = ROOT, dist_dir: Path = D
 
     dist_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(zip_path, dist_dir / zip_name)
+
+    target_public = (out_root / "public") if public_dir is None else public_dir
+    if target_public.is_dir():
+        for stale in target_public.glob(f"{manifest['id']}-*.zip"):
+            if stale.name != zip_name:
+                stale.unlink()
+        shutil.copy2(zip_path, target_public / zip_name)
+
     print(f"Built {zip_path.name} ({len(files_to_pack)} files, {zip_path.stat().st_size} bytes)")
     return zip_path
 

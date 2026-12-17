@@ -489,3 +489,97 @@ def select_cuda_wheel_index(driver_cuda_version: str | None) -> str:
     if major == 12 and minor >= 6:
         return "cu126"
     return "cu126"
+
+
+_NVIDIA_SMI_CUDA_RE = re.compile(r"CUDA Version:\s*(\d+\.\d+)")
+
+
+def parse_cuda_from_nvidia_smi(output: str) -> str | None:
+    """Extract the driver-supported CUDA version from ``nvidia-smi`` output."""
+    match = _NVIDIA_SMI_CUDA_RE.search(output or "")
+    return match.group(1) if match else None
+
+
+def is_nedo_ready(
+    nedo_dir: str,
+    python_exe: str,
+    weights: str,
+    blend_filepath: str = "",
+    platform_name: str | None = None,
+) -> bool:
+    """Return True when configured Linux NeDO paths exist and are executable."""
+    plat = os.name if platform_name is None else platform_name
+    if plat != "nt" and any(is_windows_path(p) for p in (nedo_dir, python_exe, weights)):
+        return False
+    if not (nedo_dir and python_exe and weights):
+        return False
+    nd = resolve_user_path(nedo_dir, blend_filepath=blend_filepath, fallback_subdir="nedo")
+    py = resolve_user_path(python_exe, blend_filepath=blend_filepath, fallback_subdir="nedo/.venv/bin/python")
+    wt = resolve_user_path(weights, blend_filepath=blend_filepath, fallback_subdir=f"nedo/{DEFAULT_CHECKPOINT}")
+    if not ((nd / "infer.py").is_file() and py.is_file() and wt.is_file()):
+        return False
+    if plat != "nt" and not os.access(py, os.X_OK):
+        return False
+    return True
+
+
+def build_linux_setup_env(
+    base_env: Mapping[str, str],
+    home: Path | None = None,
+    blender_root: Path | None = None,
+    platform_name: str | None = None,
+) -> dict[str, str]:
+    """Build a clean Linux environment for One-Click Setup with ~/.local/bin on PATH."""
+    plat = os.name if platform_name is None else platform_name
+    home_dir = Path.home() if home is None else Path(home)
+    env = dict(base_env)
+    for key in _STRIP_ENV_KEYS:
+        env.pop(key, None)
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUNBUFFERED"] = "1"
+
+    if plat != "nt":
+        extra_bins = [
+            str(home_dir / ".local" / "bin"),
+            str(home_dir / ".cargo" / "bin"),
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+        ]
+        existing = [p for p in env.get("PATH", "").split(":") if p]
+        merged: list[str] = []
+        for entry in (*extra_bins, *existing):
+            if entry and entry not in merged:
+                merged.append(entry)
+        env["PATH"] = ":".join(merged)
+
+        if blender_root is not None and env.get("LD_LIBRARY_PATH"):
+            root_str = str(Path(blender_root).resolve())
+            kept = []
+            for entry in env["LD_LIBRARY_PATH"].split(":"):
+                if not entry:
+                    continue
+                try:
+                    resolved = str(Path(entry).resolve())
+                except OSError:
+                    resolved = entry
+                if resolved == root_str or resolved.startswith(root_str + os.sep):
+                    continue
+                kept.append(entry)
+            if kept:
+                env["LD_LIBRARY_PATH"] = ":".join(kept)
+            else:
+                env.pop("LD_LIBRARY_PATH", None)
+    return env
+
+
+def read_setup_status(status_path: Path) -> dict[str, Any] | None:
+    """Read live JSON progress written by ``setup_worker.py``."""
+    path = Path(status_path)
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None

@@ -7,6 +7,8 @@ import json
 import os
 import signal
 import subprocess
+import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -516,3 +518,60 @@ def simulate_blocking(context: bpy.types.Context, settings: Any):
         raise RuntimeError(f"NeDO failed (exit {code}); see {run_dir / 'nedo.log'}{hint}")
     created = import_result(context, settings, run_dir, meta)
     return run_dir, meta, result, created
+
+
+def start_one_click_setup(settings: Any) -> tuple[subprocess.Popen[Any], Any, Path, Path]:
+    """Launch ``setup_worker.py`` in the background to install NeDO automatically on Linux."""
+    raw_dir = (getattr(settings, "nedo_dir", "") or "").strip()
+    if not raw_dir or (os.name != "nt" and core.is_windows_path(raw_dir)):
+        target_dir = Path.home() / "nedo"
+    else:
+        target_dir = resolve_setting_path(raw_dir, fallback_subdir="nedo")
+
+    cuda_map = {"AUTO": "auto", "CU130": "cu130", "CU126": "cu126"}
+    cuda_arg = cuda_map.get(getattr(settings, "cuda_track", "AUTO"), "auto")
+
+    worker_script = Path(__file__).resolve().parent / "setup_worker.py"
+    if not worker_script.is_file():
+        raise RuntimeError(f"One-Click Setup worker script missing: {worker_script}")
+
+    work_dir = Path(tempfile.gettempdir()) / "nedo_cloth_bridge_setup"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    log_path = work_dir / f"setup_{stamp}.log"
+    status_path = work_dir / f"status_{stamp}.json"
+
+    env = core.build_linux_setup_env(
+        os.environ,
+        blender_root=_blender_install_root(),
+    )
+    log = open(log_path, "w", encoding="utf-8")
+
+    kwargs: dict[str, Any] = {
+        "stdout": log,
+        "stderr": subprocess.STDOUT,
+        "env": env,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    else:
+        kwargs["start_new_session"] = True
+
+    try:
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                str(worker_script),
+                "--target",
+                str(target_dir),
+                "--cuda",
+                cuda_arg,
+                "--status-file",
+                str(status_path),
+            ],
+            **kwargs,
+        )
+    except Exception:
+        log.close()
+        raise
+    return proc, log, log_path, status_path

@@ -185,12 +185,45 @@ class TestLinuxPathsAndEnv(unittest.TestCase):
             log_path.write_text("line 1\n\nline 2\nRuntimeError: boom\n", encoding="utf-8")
             self.assertIn("RuntimeError: boom", core.tail_log(log_path, max_lines=2))
 
-    def test_cuda_wheel_selector(self):
+    def test_cuda_wheel_selector_and_nvidia_smi_parser(self):
         self.assertEqual(core.select_cuda_wheel_index("13.0"), "cu130")
         self.assertEqual(core.select_cuda_wheel_index("13.2"), "cu130")
         self.assertEqual(core.select_cuda_wheel_index("12.8"), "cu126")
         self.assertEqual(core.select_cuda_wheel_index("12.6"), "cu126")
         self.assertEqual(core.select_cuda_wheel_index(None), "cu126")
+        smi = "| NVIDIA-SMI 580.65.06    Driver Version: 580.65.06    CUDA Version: 13.0     |"
+        self.assertEqual(core.parse_cuda_from_nvidia_smi(smi), "13.0")
+        self.assertIsNone(core.parse_cuda_from_nvidia_smi("no gpu output"))
+
+    def test_is_nedo_ready_and_setup_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "nedo"
+            py = base / ".venv" / "bin" / "python"
+            wt = base / "checkpoints" / "2026-12-05.pt"
+            py.parent.mkdir(parents=True)
+            wt.parent.mkdir(parents=True)
+            (base / "infer.py").write_text("# stub\n", encoding="utf-8")
+            py.write_text("#!/bin/sh\n", encoding="utf-8")
+            wt.write_bytes(b"pt")
+
+            # Not executable yet on POSIX
+            py.chmod(0o644)
+            self.assertFalse(core.is_nedo_ready(str(base), str(py), str(wt), platform_name="posix"))
+            py.chmod(0o755)
+            self.assertTrue(core.is_nedo_ready(str(base), str(py), str(wt), platform_name="posix"))
+            self.assertFalse(
+                core.is_nedo_ready(r"C:\Users\a\nedo", r"C:\Users\a\nedo\.venv\Scripts\python.exe", str(wt), platform_name="posix")
+            )
+
+            setup_env = core.build_linux_setup_env(
+                {"PATH": "/usr/bin", "PYTHONHOME": "/opt/blender/py", "LD_LIBRARY_PATH": f"{tmp}/blender/lib:/usr/local/cuda/lib64"},
+                home=Path(tmp) / "home",
+                blender_root=Path(tmp) / "blender",
+                platform_name="posix",
+            )
+            self.assertNotIn("PYTHONHOME", setup_env)
+            self.assertTrue(setup_env["PATH"].startswith(str(Path(tmp) / "home" / ".local" / "bin")))
+            self.assertEqual(setup_env["LD_LIBRARY_PATH"], "/usr/local/cuda/lib64")
 
 
 class TestExtensionPackagingAndInstaller(unittest.TestCase):
@@ -199,11 +232,13 @@ class TestExtensionPackagingAndInstaller(unittest.TestCase):
         data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
         self.assertEqual(data["schema_version"], "1.0.0")
         self.assertEqual(data["id"], "nedo_cloth_bridge")
+        self.assertEqual(data["version"], "0.4.0")
         self.assertEqual(data["type"], "add-on")
         self.assertEqual(data["blender_version_min"], "5.2.0")
         self.assertNotIn("blender_version_max", data)
         self.assertIn("SPDX:GPL-3.0-or-later", data["license"])
         self.assertIn("files", data["permissions"])
+        self.assertIn("network", data["permissions"])
 
     def test_build_zip_structure_and_contents(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -212,6 +247,7 @@ class TestExtensionPackagingAndInstaller(unittest.TestCase):
                 pkg_dir=ROOT / "nedo_cloth_bridge",
                 out_root=out_dir,
                 dist_dir=out_dir / "dist",
+                public_dir=out_dir / "public",
             )
             self.assertTrue(zip_path.is_file())
             with zipfile.ZipFile(zip_path, "r") as zf:
@@ -222,8 +258,42 @@ class TestExtensionPackagingAndInstaller(unittest.TestCase):
                 self.assertIn("pipeline.py", names)
                 self.assertIn("properties.py", names)
                 self.assertIn("operators.py", names)
+                self.assertIn("setup_worker.py", names)
                 self.assertIn("ui.py", names)
                 self.assertFalse(any("__pycache__" in n or n.endswith(".pyc") for n in names))
+
+    def test_one_click_setup_worker_dry_run(self):
+        worker = ROOT / "nedo_cloth_bridge" / "setup_worker.py"
+        self.assertTrue(worker.is_file())
+        with tempfile.TemporaryDirectory() as tmp:
+            status_file = Path(tmp) / "status.json"
+            target_dir = Path(tmp) / "nedo_target"
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(worker),
+                    "--target",
+                    str(target_dir),
+                    "--cuda",
+                    "cu130",
+                    "--status-file",
+                    str(status_file),
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("https://download.pytorch.org/whl/cu130", res.stdout)
+            self.assertIn("torch==2.14.1", res.stdout)
+            self.assertNotIn("triton-windows", res.stdout)
+            status = core.read_setup_status(status_file)
+            self.assertIsNotNone(status)
+            self.assertEqual(status["state"], "complete")
+            self.assertEqual(status["progress"], 1.0)
+            self.assertEqual(status["cuda_track"], "cu130")
+            self.assertEqual(status["nedo_dir"], str(target_dir.resolve()))
 
     def test_linux_installer_syntax_and_dry_run(self):
         installer = ROOT / "install_nedo.sh"

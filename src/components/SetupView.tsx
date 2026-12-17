@@ -287,32 +287,31 @@ export function SetupView() {
 
         <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between gap-6">
           <div className="space-y-4">
-            <h2 className="text-lg font-semibold text-slate-900">Linux &amp; Blender 5.2–5.3 Checklist</h2>
+            <h2 className="text-lg font-semibold text-slate-900">One-Click Setup Inside Blender</h2>
             <ol className="space-y-4 text-sm text-slate-600">
               <li className="pb-3.5 border-b border-slate-100">
-                <div className="font-semibold text-slate-900">01. Prerequisites</div>
+                <div className="font-semibold text-slate-900">01. Install Extension Zip</div>
                 <p className="mt-1 leading-relaxed">
-                  Install <code className="text-slate-800">git</code> and{' '}
-                  <code className="text-slate-800">uv</code> on Linux with a working NVIDIA driver (
-                  <code className="text-slate-800">nvidia-smi</code>). Official Blender 5.2/5.3{' '}
-                  <code className="text-slate-800">.tar.xz</code> builds are recommended over
-                  sandboxed Flatpak/Snap packages.
+                  Open Blender 5.2 or 5.3, go to{' '}
+                  <strong>Edit → Preferences → Get Extensions → Install from Disk…</strong>, and
+                  select <code className="text-slate-800">{EXTENSION_ZIP_NAME}</code>.
                 </p>
               </li>
               <li className="pb-3.5 border-b border-slate-100">
-                <div className="font-semibold text-slate-900">02. Install Extension</div>
+                <div className="font-semibold text-slate-900">02. Click One-Click Automatic Setup</div>
                 <p className="mt-1 leading-relaxed">
-                  Open <strong>Edit → Preferences → Get Extensions → Install from Disk…</strong> and
-                  select <code className="text-slate-800">{EXTENSION_ZIP_NAME}</code>, or run the
-                  Blender CLI command.
+                  Open <strong>3D Viewport → Sidebar (N) → NeDO</strong> and click{' '}
+                  <strong>One-Click Automatic Setup</strong>. It automatically downloads NeDO +
+                  weights, provisions Python 3.13 + Linux PyTorch CUDA, verifies your GPU, and fills
+                  all paths.
                 </p>
               </li>
               <li>
-                <div className="font-semibold text-slate-900">03. Verify Inside Viewport</div>
+                <div className="font-semibold text-slate-900">03. Simulate &amp; Play</div>
                 <p className="mt-1 leading-relaxed">
-                  Open <code className="text-slate-800">demo/nedo_demo.blend</code>, press{' '}
-                  <strong>N → NeDO → Setup (Linux)</strong>, click <strong>Auto-Detect</strong> then{' '}
-                  <strong>Check GPU</strong>, and press <strong>Simulate with NeDO</strong>.
+                  Open <code className="text-slate-800">demo/nedo_demo.blend</code>, click{' '}
+                  <strong>Simulate with NeDO</strong> (press <strong>Esc</strong> to cancel anytime),
+                  and press <strong>Space</strong> to preview the result.
                 </p>
               </li>
             </ol>

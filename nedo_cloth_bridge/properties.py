@@ -114,9 +114,21 @@ class NeDOSettings(bpy.types.PropertyGroup):
         default="//nedo_cache",
         description="Folder where scene exports, logs, and PC2 point caches are stored",
     )
+    cuda_track: EnumProperty(
+        name="CUDA Track",
+        items=[
+            ("AUTO", "Auto (nvidia-smi)", "Detect driver CUDA version automatically via nvidia-smi"),
+            ("CU130", "CUDA 13.0+ (cu130)", "Install PyTorch 2.14.1 from the cu130 wheel index"),
+            ("CU126", "CUDA 12.6–12.9 (cu126)", "Install PyTorch 2.14.1 from the cu126 wheel index"),
+        ],
+        default="AUTO",
+        description="PyTorch CUDA wheel index used by One-Click Automatic Setup on Linux",
+    )
     status: StringProperty(name="Status", default="")
     env_status: StringProperty(name="Environment Status", default="")
     last_log_path: StringProperty(name="Last Log", default="")
+    last_setup_log_path: StringProperty(name="Last Setup Log", default="")
+    setup_running: BoolProperty(name="Setup Running", default=False, options={"SKIP_SAVE"})
 
 
 CLASSES = (NeDOSettings,)

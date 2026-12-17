@@ -3,7 +3,7 @@ import { Download } from 'lucide-react';
 import { SetupView } from './components/SetupView';
 import { SolverPlanView } from './components/SolverPlanView';
 import { ExtensionFilesView } from './components/ExtensionFilesView';
-import { EXTENSION_ZIP_NAME } from './utils/nedoConfig';
+import { EXTENSION_VERSION, EXTENSION_ZIP_NAME } from './utils/nedoConfig';
 
 type ActiveTab = 'setup' | 'solver' | 'files';
 
@@ -101,7 +101,7 @@ export function App() {
           <span>
             GPL-3.0-or-later · Adapted for Linux &amp; Blender 5.2–5.3 from PixelArtistry-NeDO-Blender
           </span>
-          <span className="font-mono">nedo_cloth_bridge · v0.3.0</span>
+          <span className="font-mono">nedo_cloth_bridge · v{EXTENSION_VERSION}</span>
         </div>
       </footer>
     </div>
