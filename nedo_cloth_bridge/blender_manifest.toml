@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "nedo_cloth_bridge"
-version = "0.4.0"
+version = "0.4.1"
 name = "NeDO Cloth Bridge"
 tagline = "One-click Linux NeDO cloth simulation on animated bodies (Blender 5.2–5.3)"
 maintainer = "PixelArtistry & Linux Port Contributors"

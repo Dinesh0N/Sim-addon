@@ -171,8 +171,31 @@ else
 fi
 
 echo "[3/4] Installing Linux PyTorch ($RESOLVED_CUDA, includes Triton) and NeDO dependencies"
-run_cmd uv pip install --python "$PY" "torch==2.14.1" --index-url "$TORCH_INDEX"
-run_cmd uv pip install --python "$PY" \
+export UV_HTTP_TIMEOUT="${UV_HTTP_TIMEOUT:-600}"
+export UV_CONCURRENT_DOWNLOADS="${UV_CONCURRENT_DOWNLOADS:-2}"
+export UV_LINK_MODE="${UV_LINK_MODE:-copy}"
+TORCH_SPEC="torch==2.14.1+${RESOLVED_CUDA}"
+PYPI_SIMPLE="https://pypi.org/simple"
+
+install_with_fallback() {
+  if (( DRY_RUN )); then
+    run_cmd uv pip install --python "$PY" "$@"
+    return 0
+  fi
+  if uv pip install --python "$PY" "$@"; then
+    return 0
+  fi
+  echo "      uv failed; retrying with native TLS and clean cache..."
+  if UV_NATIVE_TLS=true UV_CONCURRENT_DOWNLOADS=1 uv pip install --no-cache --python "$PY" "$@"; then
+    return 0
+  fi
+  echo "      uv retry failed; falling back to python -m pip..."
+  "$PY" -m pip --version >/dev/null 2>&1 || "$PY" -m ensurepip --upgrade || uv pip install --python "$PY" pip
+  "$PY" -m pip install --no-cache-dir --retries 5 --timeout 300 "$@"
+}
+
+install_with_fallback "$TORCH_SPEC" --index-url "$TORCH_INDEX" --extra-index-url "$PYPI_SIMPLE"
+install_with_fallback \
   "numpy==2.5.5" \
   "scipy==1.18.1" \
   "PyYAML==6.0.4" \

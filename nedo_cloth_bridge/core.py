@@ -523,6 +523,22 @@ def is_nedo_ready(
     return True
 
 
+_TLS_ENV_KEYS = (
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+)
+
+
+def _is_inside_root(candidate: str, root_str: str) -> bool:
+    try:
+        resolved = str(Path(candidate).resolve())
+    except OSError:
+        resolved = candidate
+    return resolved == root_str or resolved.startswith(root_str + os.sep)
+
+
 def build_linux_setup_env(
     base_env: Mapping[str, str],
     home: Path | None = None,
@@ -538,7 +554,25 @@ def build_linux_setup_env(
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUNBUFFERED"] = "1"
 
+    # Resilient defaults for large (~3.5 GB) PyTorch CUDA wheels on Linux
+    env.setdefault("UV_HTTP_TIMEOUT", "600")
+    env.setdefault("UV_CONCURRENT_DOWNLOADS", "2")
+    env.setdefault("UV_LINK_MODE", "copy")
+    env.setdefault("PIP_DEFAULT_TIMEOUT", "300")
+    env.setdefault("PIP_RETRIES", "5")
+    env.setdefault("PIP_DISABLE_PIP_VERSION_CHECK", "1")
+
+    root_str = str(Path(blender_root).resolve()) if blender_root is not None else None
+
     if plat != "nt":
+        # Remove broken or Blender-internal CA overrides that make uv/pip fail TLS with exit code 2
+        for tls_key in _TLS_ENV_KEYS:
+            val = env.get(tls_key)
+            if not val:
+                continue
+            if not os.path.exists(val) or (root_str is not None and _is_inside_root(val, root_str)):
+                env.pop(tls_key, None)
+
         extra_bins = [
             str(home_dir / ".local" / "bin"),
             str(home_dir / ".cargo" / "bin"),
@@ -553,19 +587,12 @@ def build_linux_setup_env(
                 merged.append(entry)
         env["PATH"] = ":".join(merged)
 
-        if blender_root is not None and env.get("LD_LIBRARY_PATH"):
-            root_str = str(Path(blender_root).resolve())
-            kept = []
-            for entry in env["LD_LIBRARY_PATH"].split(":"):
-                if not entry:
-                    continue
-                try:
-                    resolved = str(Path(entry).resolve())
-                except OSError:
-                    resolved = entry
-                if resolved == root_str or resolved.startswith(root_str + os.sep):
-                    continue
-                kept.append(entry)
+        if root_str is not None and env.get("LD_LIBRARY_PATH"):
+            kept = [
+                entry
+                for entry in env["LD_LIBRARY_PATH"].split(":")
+                if entry and not _is_inside_root(entry, root_str)
+            ]
             if kept:
                 env["LD_LIBRARY_PATH"] = ":".join(kept)
             else:

@@ -24,7 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from nedo_cloth_bridge import core  # noqa: E402
+from nedo_cloth_bridge import core, setup_worker  # noqa: E402
 from scripts import build_extension  # noqa: E402
 
 
@@ -216,12 +216,20 @@ class TestLinuxPathsAndEnv(unittest.TestCase):
             )
 
             setup_env = core.build_linux_setup_env(
-                {"PATH": "/usr/bin", "PYTHONHOME": "/opt/blender/py", "LD_LIBRARY_PATH": f"{tmp}/blender/lib:/usr/local/cuda/lib64"},
+                {
+                    "PATH": "/usr/bin",
+                    "PYTHONHOME": "/opt/blender/py",
+                    "SSL_CERT_FILE": "/nonexistent/blender/cert.pem",
+                    "LD_LIBRARY_PATH": f"{tmp}/blender/lib:/usr/local/cuda/lib64",
+                },
                 home=Path(tmp) / "home",
                 blender_root=Path(tmp) / "blender",
                 platform_name="posix",
             )
             self.assertNotIn("PYTHONHOME", setup_env)
+            self.assertNotIn("SSL_CERT_FILE", setup_env)
+            self.assertEqual(setup_env["UV_HTTP_TIMEOUT"], "600")
+            self.assertEqual(setup_env["UV_LINK_MODE"], "copy")
             self.assertTrue(setup_env["PATH"].startswith(str(Path(tmp) / "home" / ".local" / "bin")))
             self.assertEqual(setup_env["LD_LIBRARY_PATH"], "/usr/local/cuda/lib64")
 
@@ -232,7 +240,7 @@ class TestExtensionPackagingAndInstaller(unittest.TestCase):
         data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
         self.assertEqual(data["schema_version"], "1.0.0")
         self.assertEqual(data["id"], "nedo_cloth_bridge")
-        self.assertEqual(data["version"], "0.4.0")
+        self.assertEqual(data["version"], "0.4.1")
         self.assertEqual(data["type"], "add-on")
         self.assertEqual(data["blender_version_min"], "5.2.0")
         self.assertNotIn("blender_version_max", data)
@@ -286,7 +294,8 @@ class TestExtensionPackagingAndInstaller(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("https://download.pytorch.org/whl/cu130", res.stdout)
-            self.assertIn("torch==2.14.1", res.stdout)
+            self.assertIn("https://pypi.org/simple", res.stdout)
+            self.assertIn("torch==2.14.1+cu130", res.stdout)
             self.assertNotIn("triton-windows", res.stdout)
             status = core.read_setup_status(status_file)
             self.assertIsNotNone(status)
@@ -294,6 +303,60 @@ class TestExtensionPackagingAndInstaller(unittest.TestCase):
             self.assertEqual(status["progress"], 1.0)
             self.assertEqual(status["cuda_track"], "cu130")
             self.assertEqual(status["nedo_dir"], str(target_dir.resolve()))
+
+    def test_setup_worker_error_summary_venv_validation_and_pip_fallback(self):
+        summary = setup_worker._extract_error_summary(
+            [
+                "Using Python 3.13.18 environment at: /home/sap/nedo/.venv",
+                "error: Request failed after 3 retries",
+                "  cause: invalid peer certificate: UnknownIssuer",
+            ],
+            returncode=2,
+        )
+        self.assertIn("Request failed", summary)
+        self.assertIn("UnknownIssuer", summary)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            broken_venv = Path(tmp) / ".venv"
+            broken_py = broken_venv / "bin" / "python"
+            broken_py.parent.mkdir(parents=True)
+            broken_py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            broken_py.chmod(0o755)
+            # Missing pyvenv.cfg must be treated as invalid so setup recreates it cleanly
+            self.assertFalse(setup_worker._is_valid_venv(broken_venv, broken_py))
+
+            # Verify automatic retry (UV_NATIVE_TLS + --no-cache) and fallback to python -m pip
+            calls: list[tuple[list[str], dict[str, str] | None]] = []
+
+            def fake_run(cmd, *, cwd=None, env=None, dry_run=False):
+                calls.append((list(cmd), dict(env) if env else None))
+                if cmd[0] == "/fake/uv":
+                    raise RuntimeError("uv failed (exit 2): error: Request failed")
+
+            orig_run = setup_worker._run
+            orig_ensure_pip = setup_worker._ensure_pip
+            try:
+                setup_worker._run = fake_run  # type: ignore[assignment]
+                setup_worker._ensure_pip = lambda *a, **kw: None  # type: ignore[assignment]
+                setup_worker._install_packages(
+                    py_exe=broken_py,
+                    packages=("torch==2.14.1+cu130",),
+                    uv_bin="/fake/uv",
+                    env={"PATH": "/usr/bin"},
+                    index_url="https://download.pytorch.org/whl/cu130",
+                    extra_index_url="https://pypi.org/simple",
+                    label="PyTorch (cu130)",
+                )
+            finally:
+                setup_worker._run = orig_run  # type: ignore[assignment]
+                setup_worker._ensure_pip = orig_ensure_pip  # type: ignore[assignment]
+
+            self.assertEqual(len(calls), 3)
+            self.assertEqual(calls[0][0][:3], ["/fake/uv", "pip", "install"])
+            self.assertIn("--no-cache", calls[1][0])
+            self.assertEqual((calls[1][1] or {}).get("UV_NATIVE_TLS"), "true")
+            self.assertEqual(calls[2][0][:4], [str(broken_py), "-m", "pip", "install"])
+            self.assertIn("--extra-index-url", calls[2][0])
 
     def test_linux_installer_syntax_and_dry_run(self):
         installer = ROOT / "install_nedo.sh"

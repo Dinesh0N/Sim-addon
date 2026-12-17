@@ -13,8 +13,8 @@ NeDO is the work of Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin, and A
 
 ## What Changed for Linux & Blender 5.2 / 5.3
 
-- **One-Click Automatic Setup Inside Blender**: Install the extension zip and click **One-Click Automatic Setup** directly in `View3D → Sidebar (N) → NeDO` — no terminal required. Runs non-blocking in the background with live progress (`Esc` cancels cleanly), auto-detects NVIDIA CUDA (`cu130` vs `cu126`), installs `uv` (or falls back to `python3 -m venv`), downloads NeDO + pretrained weights (`git` or direct GitHub archive fallback), installs Linux PyTorch 2.14.1 (bundled Linux Triton) + Warp + dependencies, verifies your GPU, and fills all Setup paths automatically.
-- **Official Blender 5.2–5.3 Extension Format**: Packaged with `blender_manifest.toml` (`blender_version_min = "5.2.0"`, SPDX license, explicit `[permissions]` for `files` and `network`) and pre-built `nedo_cloth_bridge-0.4.0.zip`.
+- **One-Click Full Setup Inside Blender**: Install the extension zip and click **One-Click Full Setup** directly in `View3D → Sidebar (N) → NeDO` — no terminal required. Runs non-blocking in the background with live progress (`Esc` cancels cleanly), auto-detects NVIDIA CUDA (`cu130` vs `cu126`), installs `uv` (with automatic native-TLS/no-cache retry and `python -m pip` fallback), downloads NeDO + pretrained weights (`git` or direct GitHub archive fallback), installs Linux PyTorch 2.14.1 (bundled Linux Triton) + Warp + dependencies, verifies your GPU, and fills all Setup paths automatically.
+- **Official Blender 5.2–5.3 Extension Format**: Packaged with `blender_manifest.toml` (`blender_version_min = "5.2.0"`, SPDX license, explicit `[permissions]` for `files` and `network`) and pre-built `nedo_cloth_bridge-0.4.1.zip`.
 - **Optional CLI Linux Installer (`install_nedo.sh`)**: Replaces Windows `Install_NeDO.bat` and `triton-windows` for headless or scripted server setups.
 - **Linux Subprocess Isolation & Process-Group Cleanup**: Sanitizes Blender-injected `PYTHONHOME`, `PYTHONPATH`, `VIRTUAL_ENV`, and Blender's bundled `LD_LIBRARY_PATH` entries so PyTorch/CUDA/Triton/Warp never conflict with Blender's libraries, and terminates the entire POSIX process group cleanly on `Esc` cancel (no orphan GPU workers holding VRAM).
 - **Cross-Platform `.blend` Safety**: Detects Windows paths stored in `.blend` files (e.g. `C:\Users\...\Scripts\python.exe`) and offers one-click **Auto-Detect Linux Paths** (`$NEDO_HOME`, `~/nedo`, `~/.local/share/nedo`, `/opt/nedo`) plus an in-Blender **Check GPU** diagnostic and **Load Last Log / Setup Log** viewer.
@@ -35,18 +35,18 @@ NeDO is the work of Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin, and A
 1. Open **Blender 5.2** or **Blender 5.3**.
 2. Go to **Edit → Preferences → Get Extensions**.
 3. Click the top-right dropdown (`⌄`) → **Install from Disk...**.
-4. Select `nedo_cloth_bridge-0.4.0.zip`.
+4. Select `nedo_cloth_bridge-0.4.1.zip`.
 5. Ensure **NeDO Cloth Bridge** is enabled.
 
 **Via CLI:**
 ```bash
-blender --command extension install-file -r user_default --enable nedo_cloth_bridge-0.4.0.zip
+blender --command extension install-file -r user_default --enable nedo_cloth_bridge-0.4.1.zip
 ```
 
-### 2. Click "One-Click Automatic Setup" in the 3D Viewport
+### 2. Click "One-Click Full Setup" in the 3D Viewport
 
 1. Press **N** in the 3D Viewport and open the **NeDO** tab.
-2. Click **One-Click Automatic Setup** (visible right at the top of the panel whenever NeDO isn't installed yet, and always available under **Setup (Linux)**).
+2. Click **One-Click Full Setup** (visible right at the top of the panel whenever NeDO isn't installed yet, and always available under **Setup (Linux)**).
 3. Wait for live progress to reach 100% (`Esc` cancels cleanly). All Linux paths (`~/nedo`, `.venv/bin/python`, `checkpoints/2026-12-05.pt`) fill in automatically once GPU verification succeeds.
 
 ### 3. Try the Demo
@@ -85,7 +85,7 @@ After modifying files under `nedo_cloth_bridge/`:
 python3 scripts/build_extension.py
 ```
 
-This validates `blender_manifest.toml` and Python syntax, then outputs `nedo_cloth_bridge-0.4.0.zip` (and syncs `dist/` and `public/`).
+This validates `blender_manifest.toml` and Python syntax, then outputs `nedo_cloth_bridge-0.4.1.zip` (and syncs `dist/` and `public/`).
 
 ## Running Tests
 

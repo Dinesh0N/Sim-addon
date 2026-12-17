@@ -26,7 +26,7 @@ export interface FabricPreset {
 }
 
 export const NEDO_DT = 1.0 / 300.0;
-export const EXTENSION_VERSION = '0.4.0';
+export const EXTENSION_VERSION = '0.4.1';
 export const EXTENSION_ZIP_NAME = `nedo_cloth_bridge-${EXTENSION_VERSION}.zip`;
 export const PINNED_COMMIT = '50b39c715a5ccbe2599a58eaea6a425e58de780c';
 
@@ -244,14 +244,14 @@ export const EXTENSION_FILES: ExtensionFileEntry[] = [
     role: 'Blender 5.2–5.3 Extension Manifest',
     summary: 'Declares Blender 5.2.0+ compatibility, SPDX GPL-3.0-or-later license, and filesystem + network permissions for One-Click Setup.',
     highlights: [
-      'schema_version = "1.0.0", version = "0.4.0", and type = "add-on"',
+      'schema_version = "1.0.0", version = "0.4.1", and type = "add-on"',
       'blender_version_min = "5.2.0" (supports 5.2, 5.3, and newer 5.x releases)',
       'Explicit [permissions].files and [permissions].network declarations for Blender 5.x',
     ],
     snippet: `schema_version = "1.0.0"
 
 id = "nedo_cloth_bridge"
-version = "0.4.0"
+version = "0.4.1"
 name = "NeDO Cloth Bridge"
 tagline = "One-click Linux NeDO cloth simulation on animated bodies (Blender 5.2–5.3)"
 maintainer = "PixelArtistry & Linux Port Contributors"
@@ -271,17 +271,14 @@ network = "Downloads NeDO, pretrained weights, uv, and Linux PyTorch CUDA wheels
     role: 'Bundled One-Click Setup Worker',
     summary: 'Self-contained stdlib Python installer launched in the background directly from Blender with live JSON progress and zero terminal steps.',
     highlights: [
-      'Auto-detects NVIDIA CUDA driver via nvidia-smi (cu130 vs cu126) and installs uv (with venv/pip fallback)',
-      'Downloads pinned NeDO + checkpoints/2026-12-05.pt via git or direct GitHub tarball fallback',
-      'Verifies PyTorch CUDA, Triton, Warp, and NeDO, then auto-populates Blender Setup paths',
+      'Auto-detects NVIDIA CUDA driver via nvidia-smi (cu130 vs cu126) and validates or recreates broken .venv folders',
+      'Retries uv with UV_NATIVE_TLS + --no-cache and falls back automatically to python -m pip on network/TLS failures',
+      'Uses target-disk TMPDIR, 600s HTTP timeout, and streams real error details directly into Blender UI & setup logs',
     ],
-    snippet: `def run_setup(*, target_dir, cuda_track="auto", status_file=None):
-    resolved_cuda, _ = _detect_cuda_track(cuda_track)
-    uv_bin = _find_or_install_uv()
-    _download_nedo_source(target, commit)
-    weights = _ensure_weights(target, commit)
-    py_exe = _setup_venv_and_install(target, resolved_cuda, uv_bin)
-    gpu_info = _verify_gpu(target, py_exe, weights)`,
+    snippet: `def _install_packages(*, py_exe, packages, uv_bin, env, index_url=None, extra_index_url=None):
+    # 1) uv pip install with UV_HTTP_TIMEOUT=600 & copy link mode
+    # 2) Retry uv with UV_NATIVE_TLS=true, UV_CONCURRENT_DOWNLOADS=1, --no-cache
+    # 3) Automatic fallback to python -m pip install --no-cache-dir --retries 5`,
   },
   {
     id: 'installer',
@@ -290,13 +287,14 @@ network = "Downloads NeDO, pretrained weights, uv, and Linux PyTorch CUDA wheels
     summary: 'Optional bash installer for headless servers or scripted setups, replacing Windows Install_NeDO.bat and triton-windows.',
     highlights: [
       'Auto-detects NVIDIA driver CUDA version via nvidia-smi (cu130 vs cu126)',
-      'Installs PyTorch 2.14.1 (bundled Linux Triton), NumPy 2.5.5, SciPy 1.18.1, Warp 1.20.0, Trimesh 5.2.4',
+      'Installs PyTorch 2.14.1 (bundled Linux Triton) with automatic native-TLS retry and pip fallback',
       'Optional --install-blender flag installs and enables the extension via Blender CLI',
     ],
-    snippet: `uv venv --python 3.13 "$TARGET/.venv"
-uv pip install --python "$PY" "torch==2.14.1" \\
-  --index-url "https://download.pytorch.org/whl/\${RESOLVED_CUDA}"
-uv pip install --python "$PY" \\
+    snippet: `export UV_HTTP_TIMEOUT=600 UV_CONCURRENT_DOWNLOADS=2 UV_LINK_MODE=copy
+install_with_fallback "torch==2.14.1+\${RESOLVED_CUDA}" \\
+  --index-url "https://download.pytorch.org/whl/\${RESOLVED_CUDA}" \\
+  --extra-index-url "https://pypi.org/simple"
+install_with_fallback \\
   "numpy==2.5.5" "scipy==1.18.1" "PyYAML==6.0.4" \\
   "warp-lang==1.20.0" "trimesh==5.2.4"`,
   },

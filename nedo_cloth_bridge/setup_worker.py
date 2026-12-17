@@ -35,6 +35,7 @@ NEDO_REPO = "https://github.com/zhojyu/nedo.git"
 NEDO_ARCHIVE_TMPL = "https://github.com/zhojyu/nedo/archive/{commit}.tar.gz"
 NEDO_RAW_WEIGHTS_TMPL = "https://raw.githubusercontent.com/zhojyu/nedo/{commit}/{rel}"
 UV_INSTALL_URL = "https://astral.sh/uv/install.sh"
+PYPI_SIMPLE_URL = "https://pypi.org/simple"
 TORCH_VERSION = "2.14.1"
 MIN_WEIGHTS_BYTES = 100_000
 NEDO_DEPS = (
@@ -68,7 +69,7 @@ def _ssl_context() -> ssl.SSLContext:
 def _download_file(url: str, dest: Path) -> None:
     """Download a file via HTTPS using urllib (with Linux CA bundle) or curl fallback."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "nedo-cloth-bridge/0.4.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "nedo-cloth-bridge/0.4.1"})
     try:
         with urllib.request.urlopen(req, context=_ssl_context(), timeout=120) as resp:
             with open(dest, "wb") as out:
@@ -124,11 +125,77 @@ def _detect_cuda_track(requested: str) -> tuple[str, str | None]:
     return "cu126", None
 
 
-def _run(cmd: list[str], *, cwd: Path | None = None, dry_run: bool = False) -> None:
+def _extract_error_summary(lines: list[str], returncode: int) -> str:
+    """Extract a concise, human-readable failure reason from command output lines."""
+    cleaned = [line.strip() for line in lines if line and line.strip()]
+    if not cleaned:
+        return f"exit status {returncode}"
+
+    priority = [
+        line
+        for line in cleaned
+        if any(
+            marker in line.lower()
+            for marker in (
+                "error:",
+                "cause:",
+                "caused by:",
+                "no space left",
+                "timed out",
+                "timeout",
+                "certificate",
+                "permission denied",
+                "could not find",
+                "no solution found",
+                "no virtual environment",
+                "failed to fetch",
+                "failed to download",
+                "connection",
+            )
+        )
+    ]
+    chosen = priority[-2:] if priority else cleaned[-2:]
+    summary = " | ".join(chosen)
+    if len(summary) > 260:
+        summary = summary[:257] + "..."
+    return summary
+
+
+def _run(
+    cmd: list[str],
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+    dry_run: bool = False,
+) -> None:
     print("$ " + " ".join(cmd), flush=True)
     if dry_run:
         return
-    subprocess.run(cmd, cwd=str(cwd) if cwd else None, check=True)
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+    )
+    tail: list[str] = []
+    assert proc.stdout is not None
+    for raw_line in proc.stdout:
+        line = raw_line.rstrip("\r\n")
+        print(line, flush=True)
+        if line.strip():
+            tail.append(line.strip())
+            if len(tail) > 40:
+                tail.pop(0)
+    returncode = proc.wait()
+    if returncode != 0:
+        prog = Path(cmd[0]).name if cmd else "command"
+        detail = _extract_error_summary(tail, returncode)
+        raise RuntimeError(f"{prog} failed (exit {returncode}): {detail}")
 
 
 def _locate_uv() -> str | None:
@@ -233,54 +300,236 @@ def _ensure_weights(target: Path, commit: str, dry_run: bool = False) -> Path:
     return weights
 
 
-def _setup_venv_and_install(
-    target: Path,
-    cuda_track: str,
+def _is_valid_venv(venv_dir: Path, py_exe: Path) -> bool:
+    """Return True only when the virtual environment exists and runs Python 3.10–3.14."""
+    if not (py_exe.is_file() and os.access(py_exe, os.X_OK) and (venv_dir / "pyvenv.cfg").is_file()):
+        return False
+    try:
+        res = subprocess.run(
+            [str(py_exe), "-c", "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if res.returncode != 0:
+        return False
+    parts = res.stdout.strip().split(".")
+    if len(parts) != 2:
+        return False
+    try:
+        major, minor = int(parts[0]), int(parts[1])
+    except ValueError:
+        return False
+    return major == 3 and 10 <= minor <= 14
+
+
+def _ensure_pip(
+    py_exe: Path,
     uv_bin: str | None,
+    env: dict[str, str],
     dry_run: bool = False,
-) -> Path:
-    venv_dir = target / ".venv"
-    py_exe = venv_dir / "bin" / "python"
-    torch_index = f"https://download.pytorch.org/whl/{cuda_track}"
+) -> None:
+    if dry_run:
+        return
+    probe = subprocess.run(
+        [str(py_exe), "-m", "pip", "--version"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if probe.returncode == 0:
+        return
+    print("Bootstrapping pip inside virtual environment...", flush=True)
+    ens = subprocess.run(
+        [str(py_exe), "-m", "ensurepip", "--upgrade"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if ens.returncode == 0:
+        return
+    if uv_bin:
+        _run([uv_bin, "pip", "install", "--python", str(py_exe), "pip"], env=env, dry_run=dry_run)
+        return
+    raise RuntimeError(
+        "pip is not available inside the virtual environment and ensurepip failed."
+    )
+
+
+def _install_packages(
+    *,
+    py_exe: Path,
+    packages: tuple[str, ...] | list[str],
+    uv_bin: str | None,
+    env: dict[str, str],
+    index_url: str | None = None,
+    extra_index_url: str | None = None,
+    status_file: Path | None = None,
+    progress: float = 0.5,
+    label: str = "packages",
+    dry_run: bool = False,
+) -> None:
+    """Install packages via uv with automatic native-TLS/no-cache retry and pip fallback."""
+    pkg_args = list(packages)
+    if index_url:
+        pkg_args.extend(["--index-url", index_url])
+    if extra_index_url:
+        pkg_args.extend(["--extra-index-url", extra_index_url])
 
     if uv_bin:
-        if not py_exe.is_file():
-            _run([uv_bin, "venv", "--python", "3.13", str(venv_dir)], dry_run=dry_run)
-        _run(
-            [
-                uv_bin,
-                "pip",
-                "install",
-                "--python",
-                str(py_exe),
-                f"torch=={TORCH_VERSION}",
-                "--index-url",
-                torch_index,
-            ],
-            dry_run=dry_run,
-        )
-        _run([uv_bin, "pip", "install", "--python", str(py_exe), *NEDO_DEPS], dry_run=dry_run)
-        return py_exe
+        try:
+            _run([uv_bin, "pip", "install", "--python", str(py_exe), *pkg_args], env=env, dry_run=dry_run)
+            return
+        except RuntimeError as first_err:
+            print(
+                f"uv install failed for {label} ({first_err}); retrying with native TLS & fresh cache...",
+                flush=True,
+            )
+            _write_status(
+                status_file,
+                progress=min(0.84, progress + 0.05),
+                step=f"Retrying {label} (native TLS & clean cache)...",
+            )
+            retry_env = dict(env)
+            retry_env["UV_NATIVE_TLS"] = "true"
+            retry_env["UV_CONCURRENT_DOWNLOADS"] = "1"
+            try:
+                _run(
+                    [uv_bin, "pip", "install", "--no-cache", "--python", str(py_exe), *pkg_args],
+                    env=retry_env,
+                    dry_run=dry_run,
+                )
+                return
+            except RuntimeError as second_err:
+                print(
+                    f"uv retry failed for {label} ({second_err}); falling back to python -m pip...",
+                    flush=True,
+                )
+                _write_status(
+                    status_file,
+                    progress=min(0.85, progress + 0.10),
+                    step=f"Switching to pip fallback for {label}...",
+                )
+                _ensure_pip(py_exe, uv_bin, env, dry_run=dry_run)
+                _run(
+                    [
+                        str(py_exe),
+                        "-m",
+                        "pip",
+                        "install",
+                        "--no-cache-dir",
+                        "--retries",
+                        "5",
+                        "--timeout",
+                        "300",
+                        *pkg_args,
+                    ],
+                    env=env,
+                    dry_run=dry_run,
+                )
+                return
 
-    # Fallback when uv is unavailable: use system python3.13 / python3 -m venv + pip
-    host_py = shutil.which("python3.13") or shutil.which("python3") or sys.executable
-    if not py_exe.is_file():
-        _run([host_py, "-m", "venv", str(venv_dir)], dry_run=dry_run)
+    _ensure_pip(py_exe, None, env, dry_run=dry_run)
     _run(
         [
             str(py_exe),
             "-m",
             "pip",
             "install",
-            "--upgrade",
-            f"torch=={TORCH_VERSION}",
-            "--index-url",
-            torch_index,
+            "--no-cache-dir",
+            "--retries",
+            "5",
+            "--timeout",
+            "300",
+            *pkg_args,
         ],
+        env=env,
         dry_run=dry_run,
     )
-    _run([str(py_exe), "-m", "pip", "install", *NEDO_DEPS], dry_run=dry_run)
-    return py_exe
+
+
+def _setup_venv_and_install(
+    target: Path,
+    cuda_track: str,
+    uv_bin: str | None,
+    status_file: Path | None = None,
+    dry_run: bool = False,
+) -> Path:
+    venv_dir = target / ".venv"
+    py_exe = venv_dir / "bin" / "python"
+    torch_index = f"https://download.pytorch.org/whl/{cuda_track}"
+    torch_spec = f"torch=={TORCH_VERSION}+{cuda_track}"
+
+    install_env = core.build_linux_setup_env(os.environ)
+    tmp_dir = target / ".setup_tmp"
+    if not dry_run:
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        install_env["TMPDIR"] = str(tmp_dir)
+
+    try:
+        venv_ok = False if dry_run else _is_valid_venv(venv_dir, py_exe)
+        if not venv_ok:
+            if uv_bin:
+                venv_cmd = [uv_bin, "venv", "--python", "3.13", str(venv_dir)]
+                if venv_dir.exists() and not dry_run:
+                    venv_cmd.insert(2, "--clear")
+                try:
+                    _run(venv_cmd, env=install_env, dry_run=dry_run)
+                except RuntimeError as venv_err:
+                    print(
+                        f"uv venv failed ({venv_err}); falling back to system python3 -m venv...",
+                        flush=True,
+                    )
+                    host_py = shutil.which("python3.13") or shutil.which("python3") or sys.executable
+                    _run([host_py, "-m", "venv", "--clear", str(venv_dir)], env=install_env, dry_run=dry_run)
+            else:
+                host_py = shutil.which("python3.13") or shutil.which("python3") or sys.executable
+                _run([host_py, "-m", "venv", "--clear", str(venv_dir)], env=install_env, dry_run=dry_run)
+        else:
+            print(f"Reusing healthy virtual environment at {venv_dir}", flush=True)
+
+        _write_status(
+            status_file,
+            progress=0.50,
+            step=f"Installing PyTorch {TORCH_VERSION} ({cuda_track}, ~3.5 GB)...",
+        )
+        _install_packages(
+            py_exe=py_exe,
+            packages=(torch_spec,),
+            uv_bin=uv_bin,
+            env=install_env,
+            index_url=torch_index,
+            extra_index_url=PYPI_SIMPLE_URL,
+            status_file=status_file,
+            progress=0.50,
+            label=f"PyTorch ({cuda_track})",
+            dry_run=dry_run,
+        )
+
+        _write_status(
+            status_file,
+            progress=0.75,
+            step="Installing Warp, NumPy, SciPy, PyYAML, and Trimesh...",
+        )
+        _install_packages(
+            py_exe=py_exe,
+            packages=NEDO_DEPS,
+            uv_bin=uv_bin,
+            env=install_env,
+            status_file=status_file,
+            progress=0.75,
+            label="NeDO dependencies",
+            dry_run=dry_run,
+        )
+        return py_exe
+    finally:
+        if not dry_run and tmp_dir.exists():
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def _verify_gpu(target: Path, py_exe: Path, weights: Path, dry_run: bool = False) -> dict[str, Any]:
@@ -363,10 +612,16 @@ def run_setup(
 
         _write_status(
             status_file,
-            progress=0.45,
-            step=f"Installing Python 3.13 + PyTorch {TORCH_VERSION} ({resolved_cuda})...",
+            progress=0.40,
+            step=f"Preparing Python 3.13 environment & PyTorch {TORCH_VERSION} ({resolved_cuda})...",
         )
-        py_exe = _setup_venv_and_install(target, resolved_cuda, uv_bin, dry_run=dry_run)
+        py_exe = _setup_venv_and_install(
+            target,
+            resolved_cuda,
+            uv_bin,
+            status_file=status_file,
+            dry_run=dry_run,
+        )
 
         _write_status(
             status_file,
