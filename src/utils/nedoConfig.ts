@@ -26,7 +26,7 @@ export interface FabricPreset {
 }
 
 export const NEDO_DT = 1.0 / 300.0;
-export const EXTENSION_VERSION = '0.4.1';
+export const EXTENSION_VERSION = '0.4.2';
 export const EXTENSION_ZIP_NAME = `nedo_cloth_bridge-${EXTENSION_VERSION}.zip`;
 export const PINNED_COMMIT = '50b39c715a5ccbe2599a58eaea6a425e58de780c';
 
@@ -244,14 +244,14 @@ export const EXTENSION_FILES: ExtensionFileEntry[] = [
     role: 'Blender 5.2–5.3 Extension Manifest',
     summary: 'Declares Blender 5.2.0+ compatibility, SPDX GPL-3.0-or-later license, and filesystem + network permissions for One-Click Setup.',
     highlights: [
-      'schema_version = "1.0.0", version = "0.4.1", and type = "add-on"',
+      'schema_version = "1.0.0", version = "0.4.2", and type = "add-on"',
       'blender_version_min = "5.2.0" (supports 5.2, 5.3, and newer 5.x releases)',
       'Explicit [permissions].files and [permissions].network declarations for Blender 5.x',
     ],
     snippet: `schema_version = "1.0.0"
 
 id = "nedo_cloth_bridge"
-version = "0.4.1"
+version = "0.4.2"
 name = "NeDO Cloth Bridge"
 tagline = "One-click Linux NeDO cloth simulation on animated bodies (Blender 5.2–5.3)"
 maintainer = "PixelArtistry & Linux Port Contributors"
@@ -271,14 +271,13 @@ network = "Downloads NeDO, pretrained weights, uv, and Linux PyTorch CUDA wheels
     role: 'Bundled One-Click Setup Worker',
     summary: 'Self-contained stdlib Python installer launched in the background directly from Blender with live JSON progress and zero terminal steps.',
     highlights: [
-      'Auto-detects NVIDIA CUDA driver via nvidia-smi (cu130 vs cu126) and validates or recreates broken .venv folders',
-      'Retries uv with UV_NATIVE_TLS + --no-cache and falls back automatically to python -m pip on network/TLS failures',
-      'Uses target-disk TMPDIR, 600s HTTP timeout, and streams real error details directly into Blender UI & setup logs',
+      'Resolves exact Linux wheel URLs + SHA-256 hashes, then downloads each wheel via HTTP Range byte-resume',
+      'Survives ConnectionResetError(104) drops with automatic resume + curl HTTP/1.1 fallback into persistent .wheelhouse/',
+      'Installs all verified wheels 100% offline and checks site-packages for torch & numpy before marking NeDO ready',
     ],
-    snippet: `def _install_packages(*, py_exe, packages, uv_bin, env, index_url=None, extra_index_url=None):
-    # 1) uv pip install with UV_HTTP_TIMEOUT=600 & copy link mode
-    # 2) Retry uv with UV_NATIVE_TLS=true, UV_CONCURRENT_DOWNLOADS=1, --no-cache
-    # 3) Automatic fallback to python -m pip install --no-cache-dir --retries 5`,
+    snippet: `def _download_resumable(url, dest, *, expected_sha256=None, max_attempts=24):
+    # Resumes .part files with Range: bytes=<offset>- on ConnectionResetError(104),
+    # falls back to curl --http1.1 -C -, verifies SHA-256 + zip, then installs offline`,
   },
   {
     id: 'installer',

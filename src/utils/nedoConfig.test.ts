@@ -41,7 +41,7 @@ test('buildInstallCommand formats Linux flags and quotes paths safely', () => {
 test('buildBlenderCliCommand targets Blender 5.2/5.3 extension zip', () => {
   assert.equal(
     buildBlenderCliCommand('blender'),
-    'blender --command extension install-file -r user_default --enable nedo_cloth_bridge-0.4.1.zip'
+    'blender --command extension install-file -r user_default --enable nedo_cloth_bridge-0.4.2.zip'
   );
   assert.equal(shellQuote('simple/path'), 'simple/path');
 });

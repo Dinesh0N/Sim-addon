@@ -281,6 +281,10 @@ def validate_nedo_paths(settings: Any) -> tuple[Path, Path, Path]:
             raise RuntimeError(f"{label} not found: {target}")
     if os.name != "nt" and not os.access(python_exe, os.X_OK):
         raise RuntimeError(f"NeDO Python is not executable: {python_exe}")
+    if not core.venv_has_required_packages(python_exe):
+        raise RuntimeError(
+            "NeDO Python packages (torch/numpy) are not installed yet. Click 'One-Click Full Setup' to finish installing."
+        )
     return nedo_dir, python_exe, weights
 
 

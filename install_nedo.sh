@@ -189,9 +189,17 @@ install_with_fallback() {
   if UV_NATIVE_TLS=true UV_CONCURRENT_DOWNLOADS=1 uv pip install --no-cache --python "$PY" "$@"; then
     return 0
   fi
-  echo "      uv retry failed; falling back to python -m pip..."
+  echo "      uv retry failed; falling back to python -m pip with persistent cache & retries..."
   "$PY" -m pip --version >/dev/null 2>&1 || "$PY" -m ensurepip --upgrade || uv pip install --python "$PY" pip
-  "$PY" -m pip install --no-cache-dir --retries 5 --timeout 300 "$@"
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    if "$PY" -m pip install --cache-dir "$TARGET/.pip_cache" --retries 10 --timeout 300 "$@"; then
+      return 0
+    fi
+    echo "      pip attempt $attempt/5 interrupted; retrying in 3s..."
+    sleep 3
+  done
+  return 1
 }
 
 install_with_fallback "$TORCH_SPEC" --index-url "$TORCH_INDEX" --extra-index-url "$PYPI_SIMPLE"

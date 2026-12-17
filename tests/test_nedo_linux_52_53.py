@@ -7,6 +7,8 @@ Run with:
 
 from __future__ import annotations
 
+import hashlib
+import http.server
 import json
 import math
 import os
@@ -15,6 +17,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import tomllib
 import types
 import unittest
@@ -210,6 +213,12 @@ class TestLinuxPathsAndEnv(unittest.TestCase):
             py.chmod(0o644)
             self.assertFalse(core.is_nedo_ready(str(base), str(py), str(wt), platform_name="posix"))
             py.chmod(0o755)
+            # Executable python without torch/numpy installed must NOT report as ready
+            self.assertFalse(core.is_nedo_ready(str(base), str(py), str(wt), platform_name="posix"))
+            site_pkgs = base / ".venv" / "lib" / "python3.13" / "site-packages"
+            (site_pkgs / "torch").mkdir(parents=True)
+            self.assertFalse(core.is_nedo_ready(str(base), str(py), str(wt), platform_name="posix"))
+            (site_pkgs / "numpy").mkdir(parents=True)
             self.assertTrue(core.is_nedo_ready(str(base), str(py), str(wt), platform_name="posix"))
             self.assertFalse(
                 core.is_nedo_ready(r"C:\Users\a\nedo", r"C:\Users\a\nedo\.venv\Scripts\python.exe", str(wt), platform_name="posix")
@@ -240,7 +249,7 @@ class TestExtensionPackagingAndInstaller(unittest.TestCase):
         data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
         self.assertEqual(data["schema_version"], "1.0.0")
         self.assertEqual(data["id"], "nedo_cloth_bridge")
-        self.assertEqual(data["version"], "0.4.1")
+        self.assertEqual(data["version"], "0.4.2")
         self.assertEqual(data["type"], "add-on")
         self.assertEqual(data["blender_version_min"], "5.2.0")
         self.assertNotIn("blender_version_max", data)
@@ -357,6 +366,81 @@ class TestExtensionPackagingAndInstaller(unittest.TestCase):
             self.assertEqual((calls[1][1] or {}).get("UV_NATIVE_TLS"), "true")
             self.assertEqual(calls[2][0][:4], [str(broken_py), "-m", "pip", "install"])
             self.assertIn("--extra-index-url", calls[2][0])
+
+    def test_resumable_wheel_download_recovers_from_midstream_drop(self):
+        """Simulate a mid-stream TCP drop and verify HTTP 206 byte-resume + SHA-256 validation."""
+        with tempfile.TemporaryDirectory() as tmp:
+            src_whl = Path(tmp) / "source.whl"
+            with zipfile.ZipFile(src_whl, "w") as zf:
+                zf.writestr("demo/__init__.py", "VALUE = 42\n" * 4000)
+            payload = src_whl.read_bytes()
+            expected_sha = hashlib.sha256(payload).hexdigest()
+            cut = len(payload) // 2
+            state = {"requests": 0, "saw_range": False}
+
+            class FlakyRangeHandler(http.server.BaseHTTPRequestHandler):
+                def do_GET(self):
+                    state["requests"] += 1
+                    rng = self.headers.get("Range")
+                    if rng and rng.startswith("bytes="):
+                        state["saw_range"] = True
+                        start = int(rng.split("=", 1)[1].split("-", 1)[0])
+                        chunk = payload[start:]
+                        self.send_response(206)
+                        self.send_header("Content-Range", f"bytes {start}-{len(payload) - 1}/{len(payload)}")
+                        self.send_header("Content-Length", str(len(chunk)))
+                        self.end_headers()
+                        self.wfile.write(chunk)
+                        return
+
+                    # First request: advertise full Content-Length, send only half, then abruptly drop.
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload[:cut])
+                    self.wfile.flush()
+
+                def log_message(self, _fmt, *_args):
+                    return
+
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FlakyRangeHandler)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                dest_whl = Path(tmp) / "wheelhouse" / "torch-2.14.1+cu130-cp313-linux.whl"
+                out = setup_worker._download_resumable(
+                    f"http://127.0.0.1:{port}/torch-2.14.1%2Bcu130-cp313-linux.whl",
+                    dest_whl,
+                    expected_sha256=expected_sha,
+                    label="torch",
+                    chunk_size=4096,
+                )
+                self.assertEqual(out, dest_whl)
+                self.assertTrue(dest_whl.is_file())
+                self.assertEqual(dest_whl.read_bytes(), payload)
+                self.assertGreaterEqual(state["requests"], 2)
+                self.assertTrue(state["saw_range"])
+            finally:
+                server.shutdown()
+                server.server_close()
+
+        parsed = setup_worker._parse_pip_report(
+            {
+                "install": [
+                    {
+                        "metadata": {"name": "torch", "version": "2.14.1+cu130"},
+                        "download_info": {
+                            "url": "https://download-r2.pytorch.org/whl/cu130/torch-2.14.1%2Bcu130-cp313-cp313-manylinux_2_28_x86_64.whl",
+                            "archive_info": {"hashes": {"sha256": expected_sha}},
+                        },
+                    }
+                ]
+            }
+        )
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]["filename"], "torch-2.14.1+cu130-cp313-cp313-manylinux_2_28_x86_64.whl")
+        self.assertEqual(parsed[0]["sha256"], expected_sha)
 
     def test_linux_installer_syntax_and_dry_run(self):
         installer = ROOT / "install_nedo.sh"

@@ -500,6 +500,39 @@ def parse_cuda_from_nvidia_smi(output: str) -> str | None:
     return match.group(1) if match else None
 
 
+def venv_has_required_packages(
+    python_exe: Path,
+    required: Sequence[str] = ("torch", "numpy"),
+) -> bool:
+    """Fast filesystem check that core NeDO packages exist in the venv's site-packages.
+
+    Avoids spawning a subprocess inside Blender's UI ``draw()`` loop while still
+    catching partial or interrupted installs where ``.venv/bin/python`` exists
+    without ``torch`` / ``numpy``.
+    """
+    py_path = Path(python_exe)
+    venv_root = py_path.parent.parent
+    site_dirs: list[Path] = []
+    for lib_name in ("lib", "lib64"):
+        lib_dir = venv_root / lib_name
+        if lib_dir.is_dir():
+            for py_dir in sorted(lib_dir.glob("python*")):
+                sp = py_dir / "site-packages"
+                if sp.is_dir():
+                    site_dirs.append(sp)
+    win_sp = venv_root / "Lib" / "site-packages"
+    if win_sp.is_dir():
+        site_dirs.append(win_sp)
+
+    if not site_dirs:
+        return False
+    for pkg in required:
+        found = any((sp / pkg).is_dir() or (sp / f"{pkg}.py").is_file() for sp in site_dirs)
+        if not found:
+            return False
+    return True
+
+
 def is_nedo_ready(
     nedo_dir: str,
     python_exe: str,
@@ -507,7 +540,7 @@ def is_nedo_ready(
     blend_filepath: str = "",
     platform_name: str | None = None,
 ) -> bool:
-    """Return True when configured Linux NeDO paths exist and are executable."""
+    """Return True when configured Linux NeDO paths exist, are executable, and have core packages."""
     plat = os.name if platform_name is None else platform_name
     if plat != "nt" and any(is_windows_path(p) for p in (nedo_dir, python_exe, weights)):
         return False
@@ -520,7 +553,7 @@ def is_nedo_ready(
         return False
     if plat != "nt" and not os.access(py, os.X_OK):
         return False
-    return True
+    return venv_has_required_packages(py)
 
 
 _TLS_ENV_KEYS = (
