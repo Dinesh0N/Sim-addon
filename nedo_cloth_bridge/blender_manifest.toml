@@ -1,0 +1,30 @@
+schema_version = "1.0.0"
+
+id = "nedo_cloth_bridge"
+version = "0.3.0"
+name = "NeDO Cloth Bridge"
+tagline = "Simulate garments on animated bodies with NeDO (Linux, Blender 5.2–5.3)"
+maintainer = "PixelArtistry & Linux Port Contributors"
+type = "add-on"
+
+tags = ["Physics", "Animation"]
+
+blender_version_min = "5.2.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+copyright = [
+  "2026 PixelArtistry",
+  "2026 NeDO Cloth Bridge Linux Contributors",
+]
+
+[permissions]
+files = "Exports scene caches, reads/writes PC2 simulation caches, and executes the local NeDO Python solver"
+
+[build]
+paths_exclude_pattern = [
+  "__pycache__/",
+  "*.pyc",
+  "/.git/",
+  "/tests/",
+  "*.zip",
+]

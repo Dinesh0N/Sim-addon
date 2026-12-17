@@ -1,0 +1,5 @@
+{
+  "name": "NeDO Cloth Bridge (Linux · Blender 5.2–5.3)",
+  "description": "Linux-native Blender 5.2 and 5.3 extension, CUDA installer, and configuration companion for PixelArtistry NeDO Cloth Bridge.",
+  "requestFramePermissions": []
+}

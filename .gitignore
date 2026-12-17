@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.blend1
+*.blend2
+nedo_cache/
+node_modules/
+dist/
+.DS_Store
+Thumbs.db
